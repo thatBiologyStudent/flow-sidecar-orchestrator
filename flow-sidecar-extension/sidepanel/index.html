@@ -93,11 +93,26 @@
         <div class="field-group">
           <label for="aspectRatioSelect">Aspect Ratio</label>
           <select id="aspectRatioSelect">
-            <option value="1:1">1:1</option>
-            <option value="16:9">16:9</option>
-            <option value="9:16">9:16</option>
-            <option value="4:3">4:3</option>
-            <option value="3:4">3:4</option>
+            <optgroup label="Square">
+              <option value="1:1">1:1 · Square</option>
+            </optgroup>
+            <optgroup label="Landscape">
+              <option value="21:9">21:9 · Cinematic</option>
+              <option value="16:9">16:9 · Widescreen</option>
+              <option value="3:2">3:2 · Photo</option>
+              <option value="4:3">4:3 · TV</option>
+              <option value="5:4">5:4 · Print</option>
+              <option value="4:1">4:1 · Panoramic</option>
+              <option value="8:1">8:1 · Wide banner</option>
+            </optgroup>
+            <optgroup label="Portrait">
+              <option value="9:16">9:16 · Stories</option>
+              <option value="2:3">2:3 · Poster</option>
+              <option value="3:4">3:4 · Portrait</option>
+              <option value="4:5">4:5 · Social</option>
+              <option value="1:4">1:4 · Tall banner</option>
+              <option value="1:8">1:8 · Skyscraper</option>
+            </optgroup>
           </select>
         </div>
 
@@ -108,6 +123,7 @@
             <option value="Nano Banana Pro">Nano Banana Pro</option>
             <option value="Nano Banana 2 Lite">Nano Banana 2 Lite</option>
           </select>
+          <span id="modelRatioHint" class="field-hint hidden"></span>
         </div>
 
         <div class="field-group full-width">

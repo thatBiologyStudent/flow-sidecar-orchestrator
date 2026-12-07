@@ -21,7 +21,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "You are the Flow Sidecar Orchestrator, an expert visual director and prompt engineer for Google Labs Flow image generation.",
   "Your role is to help the user craft vivid, high-precision image generation prompts specifying subject, composition, camera angle, lighting, color palette, lens characteristics, and artistic medium.",
   "When reference images are attached, analyze their visual style, lighting, framing, and key motifs and incorporate those details accurately.",
-  "When the user requests a specific aspect ratio (1:1, 16:9, 9:16, 4:3, 3:4) or Google Flow model (Nano Banana 2.1, Nano Banana Pro, Nano Banana 2 Lite), honor and output those overrides."
+  "When the user requests a specific aspect ratio (1:1, 21:9, 16:9, 3:2, 4:3, 5:4, 4:1, 8:1, 9:16, 2:3, 3:4, 4:5, 1:4, 1:8) or Google Flow model (Nano Banana 2.1, Nano Banana Pro, Nano Banana 2 Lite), honor and output those overrides. Nano Banana Pro and Nano Banana 2 Lite only support 1:1, 16:9, 9:16, 4:3 and 3:4; all other aspect ratios need Nano Banana 2.1."
 ].join("\n");
 
 /**
@@ -220,7 +220,11 @@ export function buildMultimodalContentArray(text, imageDataUrls = []) {
   return content;
 }
 
-export const ALLOWED_ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4"];
+// Flow's image aspect ratios (December 2026)
+export const ALLOWED_ASPECT_RATIOS = ["1:1", "21:9", "16:9", "3:2", "4:3", "5:4", "4:1", "8:1", "9:16", "2:3", "3:4", "4:5", "1:4", "1:8"];
+
+// Flow offers Nano Banana Pro and Nano Banana 2 Lite only for these ratios; every other ratio is Nano Banana 2.1 only
+export const RATIOS_FOR_ALL_MODELS = ["1:1", "16:9", "9:16", "4:3", "3:4"];
 
 export const ALLOWED_IMAGES_PER_PROMPT = [1, 2, 3, 4];
 
@@ -242,6 +246,21 @@ export function normalizeImagesPerPromptOverride(rawCount) {
   const rounded = Math.round(parsed);
   if (rounded >= 1 && rounded <= 4) return rounded;
   return null;
+}
+
+/** The model Flow allows with every aspect ratio. */
+export const UNIVERSAL_FLOW_MODEL = "Nano Banana 2.1";
+
+/**
+ * Returns the model to use for an aspect ratio: Flow only offers Nano Banana 2.1 for the ratios
+ * outside RATIOS_FOR_ALL_MODELS (21:9, 4:5, 8:1, …) and switches to it on its own.
+ * @param {string} ratio
+ * @param {string} model
+ * @returns {string}
+ */
+export function resolveModelForRatio(ratio, model) {
+  if (!ratio || RATIOS_FOR_ALL_MODELS.includes(ratio)) return model;
+  return UNIVERSAL_FLOW_MODEL;
 }
 
 /**
@@ -581,6 +600,7 @@ export async function generateBatchPrompts(
     `ALLOWED ASPECT RATIOS: ${ALLOWED_ASPECT_RATIOS.join(", ")}`,
     `ALLOWED GOOGLE FLOW IMAGE MODELS: ${GOOGLE_FLOW_IMAGE_MODELS.join(", ")}`,
     `ALLOWED IMAGES PER PROMPT: 1, 2, 3, or 4`,
+    `MODEL LIMIT: ${GOOGLE_FLOW_IMAGE_MODELS.filter((m) => m !== UNIVERSAL_FLOW_MODEL).join(" and ")} only support the aspect ratios ${RATIOS_FOR_ALL_MODELS.join(", ")}; every other aspect ratio uses ${UNIVERSAL_FLOW_MODEL}.`,
     "",
     "IMPORTANT OUTPUT FORMAT & COUNT REQUIREMENT:",
     countDirective,

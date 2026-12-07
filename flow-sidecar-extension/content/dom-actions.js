@@ -714,15 +714,7 @@
       console.warn(`[FlowSidecar] Settings: model "${modelName}" is not offered by Flow.`, {
         available: items.map((el) => getControlLabel(el))
       });
-      // Close the menu without changing the model
-      const escTarget = document.activeElement || document.body;
-      escTarget.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape", code: "Escape" }));
-      await sleep(150);
-      const backdrop = document.querySelector(".cdk-overlay-backdrop");
-      if (backdrop instanceof HTMLElement && isElementVisible(backdrop)) {
-        backdrop.click();
-        await sleep(150);
-      }
+      await closeOpenMenu();
       return false;
     }
 
@@ -732,6 +724,99 @@
       if (normalizeModelName(getControlLabel(trigger)) === target) return true;
     }
     return normalizeModelName(getControlLabel(trigger)) === target;
+  }
+
+  /** Closes an open dropdown menu without choosing anything (Escape, then its backdrop). */
+  async function closeOpenMenu() {
+    const escTarget = document.activeElement || document.body;
+    escTarget.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape", code: "Escape" }));
+    await sleep(150);
+    const backdrop = document.querySelector(".cdk-overlay-backdrop");
+    if (backdrop instanceof HTMLElement && isElementVisible(backdrop)) {
+      backdrop.click();
+      await sleep(150);
+    }
+  }
+
+  /**
+   * Picks the model in the "Image defaults" sidebar, where models are radio options
+   * ("🍌 Nano Banana Pro"). Falls back to a model dropdown if Flow shows one instead.
+   * @param {ParentNode} root
+   * @param {string} modelName
+   * @returns {Promise<boolean>}
+   */
+  async function selectModelOption(root, modelName) {
+    const target = normalizeModelName(modelName);
+    const options = /** @type {HTMLElement[]} */ ([...root.querySelectorAll("flow-radio-group .radio-option")]);
+    if (options.length === 0) return selectImageModel(root, modelName);
+
+    const labelOf = (el) => normalizeModelName((el.querySelector(".radio-option-label") || el).textContent);
+    const isSelected = (el) =>
+      el.classList.contains("radio-option-selected") || Boolean(el.querySelector("input:checked"));
+    const match = options.find((el) => labelOf(el) === target);
+    if (!match) {
+      console.warn(`[FlowSidecar] Settings: model "${modelName}" is not offered by Flow.`, {
+        available: options.map((el) => (el.querySelector(".radio-option-label") || el).textContent.trim())
+      });
+      return false;
+    }
+    if (isSelected(match)) return true;
+    simulateRealClick(match);
+    for (let i = 0; i < 8; i++) {
+      await sleep(80);
+      if (isSelected(match)) return true;
+    }
+    return isSelected(match);
+  }
+
+  /**
+   * Sets the aspect ratio. Flow (Dec 2026) shows it as a dropdown (`flow-aspect-ratio-menu`) with
+   * 14 ratios; older layouts used toggle tiles, which are still supported.
+   * @param {ParentNode} root
+   * @param {string} ratio e.g. "21:9"
+   * @returns {Promise<boolean>}
+   */
+  async function selectAspectRatio(root, ratio) {
+    const trigger = /** @type {HTMLElement|null} */ (
+      root.querySelector("flow-aspect-ratio-menu button.aspect-ratio-menu-trigger, flow-aspect-ratio-menu button")
+    );
+    if (!trigger) {
+      const toggles = root.querySelector('flow-toggles[aria-label="Aspect ratio"]') || root;
+      return selectToggleOption(toggles, ratio);
+    }
+
+    const current = () =>
+      (
+        trigger.querySelector(".aspect-ratio-menu-trigger-label")?.textContent ||
+        (trigger.getAttribute("aria-label") || "").replace(/^aspect ratio:\s*/i, "")
+      ).trim();
+    if (current() === ratio) return true;
+
+    simulateRealClick(trigger);
+    let items = [];
+    for (let i = 0; i < 10 && items.length === 0; i++) {
+      await sleep(100);
+      items = [...document.querySelectorAll('.aspect-ratio-menu-panel [role^="menuitem"]')].filter((el) =>
+        isElementVisible(el)
+      );
+    }
+    const labelOf = (el) => (el.querySelector(".label")?.textContent || getControlLabel(el)).trim();
+    const match = items.find((el) => labelOf(el) === ratio);
+    if (!match) {
+      console.warn(`[FlowSidecar] Settings: aspect ratio "${ratio}" is not offered by Flow.`, {
+        available: items.map(labelOf)
+      });
+      await closeOpenMenu();
+      return false;
+    }
+
+    simulateRealClick(match);
+    for (let i = 0; i < 8; i++) {
+      await sleep(80);
+      if (current() === ratio) return true;
+    }
+    console.warn(`[FlowSidecar] Settings: clicked aspect ratio "${ratio}" but Flow still shows "${current()}".`);
+    return false;
   }
 
   /**
@@ -798,6 +883,15 @@
     ) || null;
   }
 
+  /** Whether the settings button ("🍌 Nano Banana 2.1 · 21:9 · x2") names this model. */
+  function settingsTriggerShowsModel(modelName) {
+    const trigger = findSettingsTrigger();
+    if (!trigger) return false;
+    const label = normalizeModelName(getControlLabel(trigger));
+    const target = normalizeModelName(modelName);
+    return label === target || label.startsWith(`${target} `);
+  }
+
   /** The open settings popover, if any. */
   function findSettingsPopover() {
     const popover = document.querySelector("flow-prompt-box-settings");
@@ -833,14 +927,18 @@
       if (popover.querySelector('flow-toggles[aria-label="Mode"]') && !(await selectToggleOption(group("Mode"), "Image"))) {
         missing.push('mode "Image"');
       }
-      if (ratio && !(await selectToggleOption(group("Aspect ratio"), ratio))) {
+      if (ratio && !(await selectAspectRatio(popover, ratio))) {
         missing.push(`aspect ratio "${ratio}"`);
       }
       if (!(await selectToggleOption(group("Output count"), `x${count}`))) {
         missing.push(`images per prompt "x${count}"`);
       }
-      if (model && !(await selectImageModel(popover, model))) {
-        missing.push(`model "${model}"`);
+      if (model) {
+        // Flow hides the model picker when the chosen ratio allows only one model (e.g. 21:9 →
+        // Nano Banana 2.1); then the settings button itself shows which model is in use.
+        const picker = queryAllDeep('button[aria-label*="model" i]', popover).find((b) => isElementVisible(b));
+        const ok = picker ? await selectImageModel(popover, model) : settingsTriggerShowsModel(model);
+        if (!ok) missing.push(`model "${model}"${ratio ? ` (not offered by Flow for ${ratio})` : ""}`);
       }
       if (missing.length) {
         console.warn("[FlowSidecar] Settings: could not set", missing.join(", "), {
@@ -875,6 +973,107 @@
     if (findSettingsPopover()) console.warn("[FlowSidecar] Settings: could not close the settings popover.");
   }
 
+  /** The "Agent settings" (gear) button, shown in the prompt box or the agent sidebar when Flow's agent is on. */
+  function findAgentSettingsButton() {
+    return /** @type {HTMLElement|undefined} */ (
+      queryAllDeep('button[aria-label="Agent settings"]', document).find((b) => isElementVisible(b))
+    ) || null;
+  }
+
+  /** The visible "Back" button of the agent sidebar, present while a settings page is open in it. */
+  function findAgentPanelBackButton() {
+    return /** @type {HTMLElement|undefined} */ (
+      [...document.querySelectorAll('flow-agent-panel button[aria-label="Back"]')].find((b) => isElementVisible(b))
+    ) || null;
+  }
+
+  /**
+   * Flow with its agent on (Dec 2026): settings live in the agent sidebar under
+   * Agent settings → Image defaults (model radios, aspect ratio dropdown, Number of outputs).
+   * Changes apply immediately; afterwards the sidebar is stepped back with its Back button.
+   * @param {HTMLElement} settingsBtn
+   * @param {string} ratio
+   * @param {string} model
+   * @param {number} count
+   */
+  async function applyFlowParametersInAgentPanel(settingsBtn, ratio, model, count) {
+    let view = /** @type {HTMLElement|null} */ (document.querySelector("flow-generation-defaults-view"));
+    if (!view) {
+      const findImageRow = () =>
+        /** @type {HTMLElement|null} */ (
+          [...document.querySelectorAll("flow-agent-panel button.image-defaults-row, flow-agent-panel button")].find(
+            (b) => isElementVisible(b) && /image defaults/i.test(b.textContent || "")
+          ) || null
+        );
+      let imageRow = findImageRow();
+      if (!imageRow && settingsBtn) simulateRealClick(settingsBtn);
+      for (let i = 0; i < 12 && !imageRow; i++) {
+        await sleep(120);
+        imageRow = findImageRow();
+      }
+      if (!imageRow) {
+        console.warn("[FlowSidecar] Settings: 'Image defaults' was not found in Agent settings.");
+        await leaveAgentSettings();
+        return;
+      }
+      simulateRealClick(/** @type {HTMLElement} */ (imageRow));
+      for (let i = 0; i < 12 && !view; i++) {
+        await sleep(120);
+        view = document.querySelector("flow-generation-defaults-view");
+      }
+    }
+    if (!view) {
+      console.warn("[FlowSidecar] Settings: the Image defaults page did not open.");
+      await leaveAgentSettings();
+      return;
+    }
+
+    const missing = [];
+    try {
+      // Aspect ratio first: Flow lists only the models that support the chosen ratio (the newer
+      // ratios such as 21:9 or 4:5 are Nano Banana 2.1 only) and switches the model if needed.
+      if (ratio && !(await selectAspectRatio(view, ratio))) {
+        missing.push(`aspect ratio "${ratio}"`);
+      }
+      if (model && !(await selectModelOption(view, model))) {
+        missing.push(`model "${model}"${ratio ? ` (not offered by Flow for ${ratio})` : ""}`);
+      }
+      const countGroup =
+        view.querySelector('flow-toggles[aria-label="Number of outputs"]') ||
+        view.querySelector('flow-toggles[aria-label="Output count"]') ||
+        view;
+      if (!(await selectToggleOption(countGroup, `x${count}`))) {
+        missing.push(`images per prompt "x${count}"`);
+      }
+      if (missing.length) {
+        console.warn("[FlowSidecar] Settings: could not set", missing.join(", "), {
+          availableControls: listControlLabels(view)
+        });
+      } else {
+        console.debug("[FlowSidecar] Settings applied (agent sidebar):", { ratio, model, count });
+      }
+    } finally {
+      await leaveAgentSettings();
+    }
+  }
+
+  /** Steps the agent sidebar back out of Image defaults / Agent settings and waits for the prompt box. */
+  async function leaveAgentSettings() {
+    for (let i = 0; i < 4; i++) {
+      const back = findAgentPanelBackButton();
+      if (!back) break;
+      simulateRealClick(back);
+      await sleep(350);
+    }
+    if (findAgentPanelBackButton()) console.warn("[FlowSidecar] Settings: could not leave Agent settings.");
+    for (let i = 0; i < 12; i++) {
+      if (queryFirstVisible(FLOW_SELECTORS.promptInput) && findButtonByMatIcon(["arrow_forward", "send", "arrow_upward"])) {
+        break;
+      }
+      await sleep(120);
+    }
+  }
+
   /**
    * 3. Aspect Ratio, Model & Images-per-Prompt Selection:
    * Opens the Flow composer's own Sliders/Settings button (inside the prompt box next to `→`),
@@ -897,6 +1096,19 @@
     const settingsTrigger = findSettingsTrigger();
     if (settingsTrigger) {
       await applyFlowParametersInPopover(settingsTrigger, normRatio, normModel, clampedCount);
+      return;
+    }
+
+    // Flow's agent on (Dec 2026): the prompt box or agent sidebar has an "Agent settings" gear that
+    // opens Agent settings → Image defaults in the sidebar.
+    const agentSettingsBtn = findAgentSettingsButton();
+    if (agentSettingsBtn || findAgentPanelBackButton()) {
+      await applyFlowParametersInAgentPanel(
+        /** @type {HTMLElement} */ (agentSettingsBtn),
+        normRatio,
+        normModel,
+        clampedCount
+      );
       return;
     }
 

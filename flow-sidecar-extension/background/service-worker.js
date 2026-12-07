@@ -466,7 +466,9 @@ const BRIDGE_PROTOCOL = 1;
 const BRIDGE_SETTINGS_KEY = "flow_sidecar_bridge_v1";
 const SIDEPANEL_CONFIG_KEY = "flow_sidecar_config_v1";
 const BRIDGE_FLOW_MODELS = ["Nano Banana 2.1", "Nano Banana Pro", "Nano Banana 2 Lite"];
-const BRIDGE_ASPECT_RATIOS = ["16:9", "4:3", "1:1", "3:4", "9:16"];
+const BRIDGE_ASPECT_RATIOS = ["1:1", "21:9", "16:9", "3:2", "4:3", "5:4", "4:1", "8:1", "9:16", "2:3", "3:4", "4:5", "1:4", "1:8"];
+// Nano Banana Pro and 2 Lite are offered by Flow only for these ratios; the rest are Nano Banana 2.1 only
+const BRIDGE_RATIOS_FOR_ALL_MODELS = ["1:1", "16:9", "9:16", "4:3", "3:4"];
 const BRIDGE_MAX_REFERENCES = 8;
 
 /** One Flow generation at a time across all Alembic tabs */
@@ -636,7 +638,8 @@ async function handleBridgeAction(action, params, progress) {
       const stored = await chrome.storage.local.get(SIDEPANEL_CONFIG_KEY);
       const cfg = stored[SIDEPANEL_CONFIG_KEY] || {};
       const useRatio = aspectRatio || cfg.aspectRatio || "1:1";
-      const useModel = model || cfg.targetFlowModel || BRIDGE_FLOW_MODELS[0];
+      const requestedModel = model || cfg.targetFlowModel || BRIDGE_FLOW_MODELS[0];
+      const useModel = BRIDGE_RATIOS_FOR_ALL_MODELS.includes(useRatio) ? requestedModel : BRIDGE_FLOW_MODELS[0];
       if (download) {
         await setFlowDownloadRoute({ subfolder: cfg.downloadSubfolder || "", useDirectFolder: false });
       }

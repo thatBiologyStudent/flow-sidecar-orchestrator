@@ -20,6 +20,8 @@ import {
   normalizeAspectRatioOverride,
   normalizeFlowModelOverride,
   normalizeImagesPerPromptOverride,
+  resolveModelForRatio,
+  RATIOS_FOR_ALL_MODELS,
   validateRequiredConfig,
   fetchAvailableModels,
   sendMultimodalChat,
@@ -172,6 +174,7 @@ function renderConfigToForm() {
     GOOGLE_FLOW_IMAGE_MODELS.includes(state.config.targetFlowModel)
       ? state.config.targetFlowModel
       : "Nano Banana 2.1";
+  syncModelOptionsToRatio();
   if (dom.imagesPerPromptSelect) {
     dom.imagesPerPromptSelect.value = String(
       normalizeImagesPerPromptOverride(state.config.imagesPerPrompt) || 1
@@ -822,6 +825,30 @@ function detectNaturalLanguageOverrides(text) {
 }
 
 /**
+ * Flow offers Nano Banana Pro and 2 Lite only for 1:1, 16:9, 9:16, 4:3 and 3:4. For any other
+ * aspect ratio, disables those two in the model dropdown, switches to Nano Banana 2.1 and says why.
+ * @returns {boolean} true if the model had to be switched
+ */
+function syncModelOptionsToRatio() {
+  const ratio = dom.aspectRatioSelect.value || "1:1";
+  const allModels = RATIOS_FOR_ALL_MODELS.includes(ratio);
+  for (const option of dom.targetFlowModelSelect.options) {
+    option.disabled = !allModels && resolveModelForRatio(ratio, option.value) !== option.value;
+  }
+  const hint = document.getElementById("modelRatioHint");
+  if (hint) {
+    hint.textContent = allModels ? "" : `Flow offers ${ratio} only with Nano Banana 2.1.`;
+    hint.classList.toggle("hidden", allModels);
+  }
+  const current = dom.targetFlowModelSelect.value;
+  const resolved = resolveModelForRatio(ratio, current);
+  if (resolved === current) return false;
+  dom.targetFlowModelSelect.value = resolved;
+  state.config.targetFlowModel = resolved;
+  return true;
+}
+
+/**
  * Applies AI or user-requested overrides to the active settings UI and returns a human-readable note.
  * @param {{aspectRatio?: string|null, targetFlowModel?: string|null}} overrides
  * @returns {string[]} List of applied override descriptions
@@ -842,6 +869,9 @@ function applyActiveSettingOverrides(overrides) {
     state.config.targetFlowModel = nextModel;
     dom.targetFlowModelSelect.value = nextModel;
     applied.push(`Target Flow Model → ${nextModel}`);
+  }
+  if (syncModelOptionsToRatio()) {
+    applied.push(`Target Flow Model → ${state.config.targetFlowModel} (the only model Flow offers for ${state.config.aspectRatio})`);
   }
 
   const nextCount = normalizeImagesPerPromptOverride(overrides.imagesPerPrompt);
@@ -1038,11 +1068,13 @@ function enqueuePrompts(prompts, context = {}) {
       state.config.aspectRatio ||
       "1:1";
 
-    const itemModel =
+    const itemModel = resolveModelForRatio(
+      itemRatio,
       (typeof entry === "object" && normalizeFlowModelOverride(entry.targetFlowModel)) ||
-      normalizeFlowModelOverride(fallbackModel) ||
-      state.config.targetFlowModel ||
-      "Nano Banana 2.1";
+        normalizeFlowModelOverride(fallbackModel) ||
+        state.config.targetFlowModel ||
+        "Nano Banana 2.1"
+    );
 
     const itemImagesPerPrompt =
       (typeof entry === "object" && normalizeImagesPerPromptOverride(entry.imagesPerPrompt)) ||
@@ -1239,7 +1271,10 @@ function executeFlowStepInTab(item) {
           payload: {
             prompt: item.prompt,
             aspectRatio: item.aspectRatio || state.config.aspectRatio,
-            targetModel: item.targetFlowModel || state.config.targetFlowModel,
+            targetModel: resolveModelForRatio(
+              item.aspectRatio || state.config.aspectRatio,
+              item.targetFlowModel || state.config.targetFlowModel
+            ),
             imagesPerPrompt: item.imagesPerPrompt || state.config.imagesPerPrompt || 1,
             references: Array.isArray(item.references) ? item.references : [],
             img2imgDataUrl: state.config.img2imgDataUrl || null,
@@ -1488,6 +1523,8 @@ function bindEvents() {
     dom.downloadSubfolderInput,
     dom.pacingDelayInput
   ];
+  dom.aspectRatioSelect.addEventListener("change", () => syncModelOptionsToRatio());
+
   for (const inputEl of configInputs) {
     inputEl.addEventListener("input", () => {
       dom.saveStatusBadge.textContent = "Unsaved";
